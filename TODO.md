@@ -19,6 +19,41 @@
 
 ## Задачи
 
+### Модернизация: серии, шаблоны, Three.js и художественные ресурсы (21 декабря 2026)
+
+Согласованные решения владельца:
+- новые slash-команды не добавляются (сохраняются 6 команд OMR; `omr-series`, `omr-assets`, `omr-three` работают как скилы);
+- доступ к общим медиа серии (`shared/media/`) и медиа выпуска (`episodes/<выпуск>/public/`) в Remotion — через staging-папку `episodes/<выпуск>/renders/public/` и `--public-dir`;
+- в репозитории как подтверждение сквозных проверок сохраняются только отчёт `docs/checks/omr-modernization.md` и раскадровки PNG; временные тестовые проекты после проверок удаляются.
+
+- [x] **М1. Спецификация и правила:** обновить `SPEC.md`, `AGENTS.md`, `TODO.md` под серийное производство, шаблоны блоков, общую библиотеку/среду, `omr-three`, `omr-assets`, стилевую независимость и расширенное ревью.
+- [x] **М2. Скил `omr-series`:** создать через `ris-port-op-author-skill` `.opencode/skills/omr-series/{SKILL.md,references/series-layout.md,references/templates.md}`.
+- [x] **М3. Скил `omr-assets`:** создать через `ris-port-op-author-skill` `.opencode/skills/omr-assets/{SKILL.md,references/external-briefs.md,references/processing-and-rigging.md}`.
+- [x] **М4. Скил `omr-three`:** создать через `ris-port-op-author-skill` `.opencode/skills/omr-three/{SKILL.md,references/setup-and-rendering.md,references/scenes-and-animation.md,references/characters-and-rigs.md}`.
+- [x] **М5. Интеграция в существующие скилы и команды:** обновить `omr`, `omr-requirements`, `omr-content`, `omr-script`, `omr-render` и тексты команд (без добавления новых команд) под работу с самостоятельными роликами, сериями, выпусками, шаблонами, переиспользованием и новыми техническими скилами.
+- [x] **М6. Расширение `omr-review`:** добавить `references/series.md`, обновить `SKILL.md` и 4 профиля ревью проверками серийности, шаблонов, изоляции, 3D/2.5D/масок/теней/прозрачности, движения и воспроизводимости.
+- [x] **М7. Документация и зависимости:** обновить `docs/dependencies.md` и `README.md` (совместимость `@remotion/three` / R3F / React, GL-бэкенды, локальная графика, установка новых скилов и их `references/`).
+- [x] **М8. Сквозные проверки (9 сценариев):** выполнить реальные проверки (самостоятельный ролик; серия с `series.md`/`template.md`; два выпуска с переиспользованием общих медиа/кода в общей среде Remotion; правка уникальной сцены выпуска 1 без изменения выпуска 2 и `shared/`; растр и SVG в Three.js; послойный/составной анимированный персонаж; рендер полноценного MP4 с 3D/2.5D, звуком и общими элементами + проверка кадров и `ffprobe`; обнаружение скилов/команд из серии и выпуска; обратная совместимость), сохранить отчёт и раскадровки в `docs/checks/omr-modernization.md` и `docs/checks/omr-modernization/`, удалить временные проекты.
+
+**Итог модернизации (21 декабря 2026):**
+- Созданы три вспомогательных скила через `ris-port-op-author-skill` с вложенными
+  руководствами: `.opencode/skills/omr-series/`, `omr-assets/`, `omr-three/`.
+- Обновлены `omr`, `omr-requirements`, `omr-content`, `omr-script`, `omr-render`,
+  `omr-review` (+ новый профиль `references/series.md`), тексты команд `omr`,
+  `omr-review`, `omr-render`, а также `SPEC.md`, `AGENTS.md`, `docs/dependencies.md`
+  и `README.md`. Новых slash-команд не добавлялось (сохранены 8 команд: 6 OMR + 2 RIS;
+  всего 13 скилов OMR/RIS).
+- Выполнены все 9 сквозных проверок, включая реальный рендер самостоятельного
+  Manim-ролика и двух выпусков тестовой серии в общей среде Remotion + `@remotion/three`
+  с растром, SVG, послойным составным персонажем, звуком, SHA-256 проверкой
+  изоляции/детерминированности и проверкой обнаружения всех 8 команд и 16 скилов
+  через OpenCode `v2.6.4` из каталогов серии и выпуска. Пройдены все 5 тестов
+  `tests/test_audio_recipes.py`.
+- Подробности, эмпирически выявленные нюансы (`--public-dir` hardlinks вместо
+  симлинков; внешний `delayRender()` до `<ThreeCanvas>`), раскадровки и точные
+  ограничения — в [docs/checks/omr-modernization.md](docs/checks/omr-modernization.md).
+- Временные тестовые проекты удалены; изменения подготовлены к публикации в `main` по поручению владельца.
+
 ### Дополнение: готовое аудио и зависимости (19 октября 2026)
 
 - [x] Добавить общий источник `omr-audio` на FFmpeg без TTS-зависимости,
