@@ -19,6 +19,97 @@
 
 ## Задачи
 
+### Модернизация: многослойная 2D-анимация (`omr-2d-layers`), режим `Python 2D`, переиспользуемый toolkit и усиление ядра OMR (24 декабря 2026)
+
+- [x] Добавить вспомогательный скил `omr-2d-layers` (3 руководства + переиспользуемый Python-модуль `scripts/omr_2d_kit.py`), ввести лёгкий 4-й режим `Python 2D` и гибкий гибрид с Remotion/Manim/AI-клипами/Animatic, а также внедрить 6 сквозных улучшений в `omr-assets`, `omr-audio` (`references/procedural-sfx.md`), `omr-render`, `omr-review`, `omr`, `omr-series`, `omr-requirements`, `omr-script`, `omr-animatic`, `SPEC.md`, `AGENTS.md`, `README.md`, `docs/dependencies.md` (включая совместимость OpenCode + Antigravity и автотесты `tests/test_2d_layers_kit.py`).
+
+**Итог модернизации (24 декабря 2026):**
+- Создан вспомогательный скил `.opencode/skills/omr-2d-layers/` (по правилам `ris-port-op-author-skill`, без добавления лишней slash-команды; всего 15 распространяемых скилов OMR/RIS и 9 команд):
+  - `SKILL.md` и три профильных руководства (`references/sprite-sheets-and-calibration.md`, `references/4layer-compositing-contract.md`, `references/python-compositor.md`);
+  - переиспользуемая детерминированная библиотека примитивов `scripts/omr_2d_kit.py` (MIT OMR): `chroma_key_excess` + despill, `slice_sprite_sheet`, `measure_anatomical_width`, `blend_luma_matte`, `directional_smear`, `posterize_time`, `anticipation_overshoot`, `build_seamless_eddy_field` (`mode=('reflect','wrap')`), `warp_horizontal_only`, `bend_standalone_plant`, `apply_camera_2d`, `apply_vertical_dof`, `CharacterBoilEngine`, `StaticPaperGrain`, `draw_soft_shadow`, `save_contact_sheet`, `encode_mp4_cmd` (с обязательным `-movflags +faststart`).
+- Усилены существующие скилы и документация OMR:
+  - `omr-assets/{SKILL.md,references/external-briefs.md,references/processing-and-rigging.md}`: плоский хромакей по палитре (`#00FF00`/`#FF00FF`, запрет «прозрачного фона»), `chroma-excess + despill` для замкнутых просветов, `CHAR_CAL`, правило ракурсов и полных фаз прыжка, локальный ремонт обрезанных ячеек, маски окклюзии, лимит 1–2 параллельных генераций и поддержка встроенного `image-generator` (Antigravity);
+  - `omr-audio/{SKILL.md,references/procedural-sfx.md}`: правила чистых природных и процедурных фоли-сцен (запрет широкополосного «шоссейного» шума ветра, физическое моделирование резонансных голосов животных, защита `float32 NaN`);
+  - `omr-render/SKILL.md`, `omr-review/{SKILL.md,references/render.md}`, `omr/SKILL.md`, `omr-series/SKILL.md`, `omr-requirements/SKILL.md`, `omr-script/SKILL.md`, `omr-animatic/SKILL.md`, `SPEC.md` (раздел 9.4), `AGENTS.md`, `README.md`, `docs/dependencies.md`: режим `Python 2D` и гибрид, 6-кадровый превью-гейт, обязательный `-movflags +faststart`, детальный чек-лист дефектов 2D-анимации и dual-harness заметка для OpenCode + Antigravity.
+- Проверки (заполнены после прогона):
+  - модульные тесты `python3 -m unittest discover -s tests -v`: пройдены все тесты `test_audio_recipes.py` и нового `test_2d_layers_kit.py` (включая chroma-excess с замкнутым просветом, бесшовность `mode='wrap'` на границе, `0 px` жёсткую броню, `luma_matte`, `directional_smear`, `apply_vertical_dof`, `save_contact_sheet` и реальное кодирование/декодирование MP4 с `faststart`);
+  - структурная валидация YAML frontmatter всех скилов/команд, проверка относительных Markdown-ссылок и `git diff --check` (0 ошибок).
+- Ограничения: живой сквозной запуск OpenCode CLI `/omr` с новым скилом `omr-2d-layers` в тестовой серии не прогонялся; commit/push не выполнялись.
+
+### Модернизация: процедурный Animatic для генеративной видеомультипликации (22 декабря 2026)
+
+- [x] Расширить OMR опциональным процедурным Animatic (`omr-animatic`, `/omr-animatic`) с audio-first workflow (11 шагов), интеграцией в `/omr`, `omr-series`, `omr-requirements`, `omr-script`, `omr-render`, `omr-audio`, `omr-assets` и `omr-review` (профиль `references/animatic.md` → `reviews/animatic.md`), сохраняя полную обратную совместимость и независимость от стиля, жанра, структуры, персонажей, TTS и поставщика видеомоделей.
+
+**Итог модернизации (22 декабря 2026):**
+- Через загруженный `ris-port-op-author-skill` создан вспомогательный/этапный скил
+  `.opencode/skills/omr-animatic/SKILL.md` и два профильных руководства:
+  - `.opencode/skills/omr-animatic/references/audio-first-timeline.md` (разделение
+    режиссёрской звуковой дорожки `guide-audio.wav` и финального звукового
+    оформления, источники тайминга речь/музыка/сценарий, измерение `ffprobe` /
+    `silencedetect`, честное разделение `measured` vs `estimated` при временном
+    выравнивании, формат `renders/animatic/timeline.json` и `timeline.md`);
+  - `.opencode/skills/omr-animatic/references/animatic-and-handoff.md` (построение
+    детерминированного процедурного аниматика на существующем стеке Remotion /
+    Three.js / Manim, разделение просмотрового `animatic.mp4` и чистых управляющих
+    шотов `shots/<shot-id>.mp4` без HUD, опорные кадры `keyframes/`, самодостаточный
+    вендоронезависимый пакет промптов `renders/animatic/video-gen-briefs.md` и
+    проверка `renders/animatic/verification.md`).
+- Добавлена отдельная slash-команда `.opencode/commands/omr-animatic.md` (всего
+  9 команд: 7 OMR + 2 RIS; 14 распространяемых скилов OMR/RIS): работает с
+  подготовленными материалами текущего проекта, не запускает самовольно соседние
+  этапы и ревью и не создаёт `out/video.mp4`.
+- Добавлен профиль независимого ревью `.opencode/skills/omr-review/references/animatic.md`
+  (`reviews/animatic.md`) и обновлены `.opencode/skills/omr-review/SKILL.md` и
+  `references/{series,requirements,script,render}.md`.
+- Обновлены существующие скилы и документация: `.opencode/skills/omr/SKILL.md`
+  (опциональный этап Animatic, ревью и контрольная точка утверждения до `omr-render`),
+  `omr-series/SKILL.md`, `omr-requirements/SKILL.md`, `omr-script/SKILL.md`,
+  `omr-render/SKILL.md`, `omr-audio/SKILL.md`, `omr-assets/{SKILL.md,references/ai-video-clips.md}`,
+  `SPEC.md` (раздел 9.3 и структура `renders/animatic/`), `AGENTS.md`, `README.md`
+  и `docs/dependencies.md`.
+- Проверки:
+  - живая загрузка `omr-animatic` через инструмент `skill` (подтверждены тело и оба
+    вложенных файла `references/`);
+  - обнаружение через `opencode api command.list` и `skill.list` (`v2.6.4`) из
+    временных подкаталогов серии (`demo-series`) и выпуска (`episodes/ep-01`) без
+    вложенного `.git`: в обоих каталогах обнаружены все 9 команд (включая
+    `omr-animatic`) и все 14 OMR/RIS-скилов (включая `omr-animatic`);
+  - структурная проверка YAML frontmatter всех скилов/команд, 83 относительных
+    ссылок в 47 Markdown-файлах и `git diff --check` (0 ошибок);
+  - регрессионная проверка `python3 -m unittest discover -s tests -v`: все 5 тестов
+    `tests/test_audio_recipes.py` пройдены.
+- Ограничения: выполнены структурные, загрузочные, регрессионные и discovery-проверки;
+  полный живой сквозной прогон нового этапа `/omr-animatic` с реальной речью,
+  forced alignment, рендером `renders/animatic/` и внешней видеогенерацией на
+  тестовом ролике в этой сессии не запускался. Commit/push не выполнялись.
+
+### Дополнение: практики анимации, stop-motion, «двойки/тройки» и трек AI-видеоклипов (21 декабря 2026)
+
+- [x] Усилить скилы OMR (`omr-series`, `omr-assets`, `omr-script`, `omr-three`, `omr-render`, `omr-review`) и `SPEC.md` проверенными практиками препродакшна стиля, PNG stop-motion, послойного квантования фаз, актёрской режиссуры речи и опциональным треком AI-видеоклипов (`omr-assets/references/ai-video-clips.md`) без добавления новых slash-команд и без привязки к конкретным вендорам.
+
+**Итог дополнения (21 декабря 2026):**
+- Добавлено руководство `.opencode/skills/omr-assets/references/ai-video-clips.md`
+  (keyframe-first 2 кадра vs 3–8 референсов, пилот 5–10 с и цепочка
+  преемственности, запрет фоновой музыки в видеогенераторе, замена сгенерированной
+  речи чистой озвучкой с сохранением удачных SFX в паузах, микро-ретайм,
+  stillshot-ремонт брака, маршрутизация разрешения/моделей).
+- Обновлены `.opencode/skills/omr-assets/{SKILL.md,references/external-briefs.md}`
+  (декомпозиция стиля вместо ярлыка, связка «стилизатор → редактор», стилшот +
+  карта персонажа с правилом одного крупного лица, role-tagged перенос стиля,
+  blocking-макет и PNG stop-motion 8–12 фаз/с), `.opencode/skills/omr-series/SKILL.md`,
+  `.opencode/skills/omr-script/SKILL.md` (микро-история, актёрская разметка
+  реплик, паузы «воздуха», словесные якоря, задания на AI-видеоклипы),
+  `.opencode/skills/omr-three/references/{characters-and-rigs.md,scenes-and-animation.md}`
+  (послойное квантование фаз «на двойках/тройках» при плавных камере/фоне и
+  PNG stop-motion), `.opencode/skills/omr-render/SKILL.md` (пилот 5–10 с со
+  звуком, аудио-гигиена AI-клипов, воспроизводимый finishing pass в коде),
+  `.opencode/skills/omr-review/references/{series,script,render}.md` и `SPEC.md`.
+- Ограничения: выполнены структурные проверки (YAML frontmatter, 157 относительных
+  ссылок в 116 Markdown-файлах скилов, `git diff --check`, живая перезагрузка
+  обновлённого `omr-assets` в OpenCode); живой прогон рендера с новыми приёмами
+  (послойные «двойки/тройки», PNG stop-motion, AI-видеоклип с заменой звука) на
+  тестовом ролике пока не проводился. Commit/push не выполнялись.
+
 ### Модернизация: серии, шаблоны, Three.js и художественные ресурсы (21 декабря 2026)
 
 Согласованные решения владельца:

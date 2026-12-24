@@ -84,7 +84,9 @@ Three.js в Remotion.
   `camera.lookAt(...)`, `camera.updateProjectionMatrix()` при смене `fov`)
   на основе `frame` (через `useLayoutEffect` или компонент-контроллер камеры,
   зависящий от `frame`). Для мягкого движения используй кривые Безье / CatmullRom
-  (`THREE.CatmullRomCurve3.getPoint(progress)`).
+  (`THREE.CatmullRomCurve3.getPoint(progress)`). При стилизованной дискретной
+  анимации персонажей («на двойках/тройках», см. `characters-and-rigs.md`)
+  оставляй камеру на плавном `frame`, чтобы избежать ощущения рывков всего кадра.
 - **Освещение и тени:**
   - базовый баланс: мягкий заполняющий свет (`ambientLight` или
     `hemisphereLight`) + направленный ключевой (`directionalLight`) и при

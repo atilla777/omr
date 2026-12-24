@@ -1,6 +1,6 @@
 ---
 name: omr-review
-description: "Use when independently reviewing an OMR stage artifact or series setup: проверить серию, требования, контент, сценарий или готовое видео и сохранить замечания в reviews/. Invoked by the OMR coordinator or explicitly for review. Not for creating the artifact, fixing it, orchestrating the project, or general code review."
+description: "Use when independently reviewing an OMR stage artifact or series setup: проверить серию, требования, контент, сценарий, процедурный аниматик или готовое видео и сохранить замечания в reviews/. Invoked by the OMR coordinator or explicitly for review. Not for creating the artifact, fixing it, orchestrating the project, or general code review."
 license: MIT
 ---
 
@@ -29,6 +29,7 @@ license: MIT
 | Требования | [requirements](references/requirements.md) | `reviews/requirements.md` |
 | Контент | [content](references/content.md) | `reviews/content.md` |
 | Сценарий | [script](references/script.md) | `reviews/script.md` |
+| Animatic (опционально) | [animatic](references/animatic.md) | `reviews/animatic.md` |
 | Производство | [render](references/render.md) | `reviews/render.md` |
 
 Прочитай предыдущий отчёт, если он есть: проверь, остались ли описанные проблемы
@@ -45,10 +46,11 @@ license: MIT
   от рекомендации. Не расширяй содержание или дизайн без принятого решения.
 - Доступные проверки выполняй сам. Для технического анализа Remotion загрузи
   `remotion-best-practices` (и дополнительно `omr-three` при 3D/2.5D-сценах),
+  для многослойной 2D-анимации / `Python 2D` — `omr-2d-layers`,
   для художественных ресурсов — `omr-assets`, для Manim — вместе `manim` и
-  `manim-local`, для гибрида — обе группы. Не устанавливай движки, не меняй
-  исходники, общие файлы серии или другие выпуски и не запускай новое производство.
-  Нужные для анализа временные материалы размещай в `renders/`.
+  `manim-local`, для гибрида — нужную комбинацию групп. Не устанавливай движки,
+  не меняй исходники, общие файлы серии или другие выпуски и не запускай новое
+  производство. Нужные для анализа временные материалы размещай в `renders/`.
 - Недостающий файл, источник, доступ, обязательный скил или инструмент обозначь
   точно: что не проверено и как это влияет на вывод. Не выдавай отсутствие
   доказательств за доказательство корректности. Вопросы возвращай ведущему;

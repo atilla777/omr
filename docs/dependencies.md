@@ -9,7 +9,7 @@
 
 | Зависимость | Когда и как подключать | Официальный источник установки |
 |---|---|---|
-| OpenCode | Для скилов/команд; `/omr` дополнительно требует делегирование и разрешения субагентов | [OpenCode V2](https://opencode.ai/v2/docs/) |
+| OpenCode / Antigravity | Для скилов/команд (OpenCode читает `.opencode/skills/` и `.opencode/commands/`; Antigravity обнаруживает скилы через `.agents/skills/` или `~/.gemini/config/skills/` и при наличии предоставляет встроенный `image-generator`); `/omr` дополнительно требует делегирование и разрешения субагентов | [OpenCode V2](https://opencode.ai/v2/docs/) |
 | Git | Для получения исходников и рабочей области; без вложенного `.git` ролика | [Git downloads](https://git-scm.com/downloads) |
 | Python 3 и HTTPS | Для `scripts/install-remotion-skills.py`; стандартная библиотека, без pip-зависимостей | [Python downloads](https://www.python.org/downloads/) |
 | FFmpeg и FFprobe | CLI в PATH для проверки всех MP4, а при звуке — анализа/сведения; встроенный бинарник движка не заменяет эту проверку | [FFmpeg download](https://ffmpeg.org/download.html), [FFprobe](https://ffmpeg.org/ffprobe.html) |
@@ -17,7 +17,7 @@
 | React, Remotion и CLI | В папке ролика либо единожды в корне серии; совместимые точные версии и lock-файл; непустую папку с Markdown не затирать шаблоном | [Remotion installation](https://www.remotion.dev/docs/), [existing project](https://www.remotion.dev/docs/brownfield) |
 | Three.js и `@remotion/three` (опционально) | Только для 3D/2.5D-сцен в Remotion/гибриде (в проекте или корне серии): `three`, `@react-three/fiber`, `@remotion/three`, `@types/three` (+ опционально `@react-three/drei`). Точная версия `@remotion/three` = `remotion`; React 19 ↔ R3F v9, React 18 ↔ R3F v8. Для WebGL-рендера настроить `--gl` (`angle` / `angle-egl` / `swangle`) | [`@remotion/three`](https://www.remotion.dev/docs/three), [GL options](https://www.remotion.dev/docs/gl-options), [Three.js](https://threejs.org/) |
 | Браузер Remotion и библиотеки ОС | Из локального проекта/серии с установленным CLI: `npx remotion browser ensure`; скачивание согласовать. Linux-пакеты зависят от ОС | [Browser ensure](https://www.remotion.dev/docs/cli/browser/ensure), [Linux dependencies](https://www.remotion.dev/docs/miscellaneous/linux-dependencies) |
-| Локальная обработка графики (`omr-assets`, опционально) | Только при локальной вырезке/масках/растеризации SVG/спрайтах: например, Python `Pillow`/`numpy`, ImageMagick (`magick`) или `rsvg-convert`; проверять по факту, не требовать в проектах без обработки графики. Генераторы изображений (если используются) не закреплены за конкретным сервисом | [Pillow](https://pillow.readthedocs.io/), [ImageMagick](https://imagemagick.org/), [librsvg](https://gitlab.gnome.org/GNOME/librsvg) |
+| Локальная обработка графики и `Python 2D` (`omr-assets`, `omr-2d-layers`, опционально) | При локальной вырезке/масках/растеризации SVG/спрайтах и для режима `Python 2D` (`omr-2d-layers/scripts/omr_2d_kit.py`): Python `Pillow`, `numpy`, `scipy` (для `omr-2d-layers`), опционально ImageMagick (`magick`) или `rsvg-convert`; проверять по факту, не требовать в проектах без обработки графики. Генераторы изображений (встроенный `image-generator` или внешние сервисы) не закреплены за конкретным поставщиком | [Pillow](https://pillow.readthedocs.io/), [NumPy](https://numpy.org/), [SciPy](https://scipy.org/), [ImageMagick](https://imagemagick.org/), [librsvg](https://gitlab.gnome.org/GNOME/librsvg) |
 | Manim CE, Python и библиотеки Cairo/Pango и др. | Только Manim/гибрид; использовать подходящее имеющееся окружение либо изолированное окружение проекта. Требования Python/ОС сверять с выбранной версией | [Manim installation](https://docs.manim.community/en/stable/installation.html), [local installation with uv](https://docs.manim.community/en/stable/installation/uv.html) |
 | uv | Если выбран для окружения Manim/других Python-инструментов; не обязательный пакет Remotion | [uv installation](https://docs.astral.sh/uv/getting-started/installation/) |
 | Шрифты | Все режимы с текстом: реальные файлы, нужный язык, начертания, лицензия; не доверять одному fallback имени | Например, [Noto fonts](https://notofonts.github.io/) |
@@ -107,10 +107,12 @@ python3 scripts/install-remotion-skills.py --workspace /path/to/workspace
 | Зависимость | Размещение и назначение |
 |---|---|
 | `omr-dialogue` | Локально в `.opencode/skills/`; обязательные общие правила диалога всех скилов OMR, загрузка через `skill` в каждом контексте |
-| `omr-audio` | Входит в OMR, вместе с `references/ffmpeg.md`; обработка готовых файлов на FFmpeg. Производство и ревью звука явно загружают через `skill`; отдельной команды и TTS-зависимости нет |
+| `omr-audio` | Входит в OMR, вместе с `references/{ffmpeg,procedural-sfx}.md`; обработка готовых файлов на FFmpeg и правила чистых процедурных/природных звуковых сцен. Производство и ревью звука явно загружают через `skill`; отдельной команды и TTS-зависимости нет |
 | `omr-series` | Входит в OMR, вместе с `references/{series-layout,templates}.md`; создание/настройка серий, шаблонов блоков (`template.md`), правил наследования и общей библиотеки `shared/`. Вызывается из `/omr` или по естественному запросу; отдельной команды нет |
-| `omr-assets` | Входит в OMR, вместе с `references/{external-briefs,processing-and-rigging}.md`; получение, подготовка и проверка художественных ресурсов (существующие, доступные инструменты, ручные задания с промптами и референсами, вырезка, маски, слои, спрайты, текстуры, пивоты). Отдельной команды нет |
+| `omr-assets` | Входит в OMR, вместе с `references/{external-briefs,processing-and-rigging,ai-video-clips}.md`; получение, подготовка и проверка художественных ресурсов (существующие, доступные инструменты, ручные задания с промптами и референсами, вырезка, маски, слои, спрайты, текстуры, пивоты, AI-видеоклипы). Отдельной команды нет |
+| `omr-animatic` | Входит в OMR, вместе с `references/{audio-first-timeline,animatic-and-handoff}.md` и командой `/omr-animatic`; опциональный процедурный Animatic для генеративной видеомультипликации: режиссёрское аудио (`omr-audio`), измерение длительности/таймлайна, детерминированный аниматик и чистые шоты в `renders/animatic/`, пакет промптов и материалов для внешней видеогенерации (без создания `out/video.mp4`) |
 | `omr-three` | Входит в OMR, вместе с `references/{setup-and-rendering,scenes-and-animation,characters-and-rigs}.md`; программная детерминированная 3D/2.5D-анимация на Three.js + R3F через `@remotion/three` в составе режима Remotion/гибрида. Загружается вместе с `remotion-best-practices`; отдельной команды нет |
+| `omr-2d-layers` | Входит в OMR, вместе с `references/{sprite-sheets-and-calibration,4layer-compositing-contract,python-compositor}.md` и переиспользуемым модулем `scripts/omr_2d_kit.py`; многослойная 2D-анимация на спрайт-шитах без видеомоделей (самостоятельный лёгкий режим `Python 2D` на `Pillow`/`NumPy`/`SciPy` + `FFmpeg` или гибридные 2D-сцены в Remotion). Отдельной команды нет |
 | `ris-port-op-interview` | Локально в `.opencode/skills/`; метод интервью |
 | `ris-port-op-author-skill` | Локально в `.opencode/skills/`; создание скилов OMR |
 | `manim` | На текущей машине — пользовательский набор iart-ai/manim-skills |
@@ -160,7 +162,7 @@ TeX в `manim-local` не заменяет проверку текущей ма�
 переноси `omr-review/references/` целиком. Наличие инструмента и разрешений для
 дочерних задач проверяется фактически; см. [проверку ведущего](checks/omr-coordinator.md).
 Образец механизма — существующая `ris-port-op-interview.md`.
-Имена этапов: `requirements`, `content`, `script`, `render`.
+Имена этапов: `requirements`, `content`, `script`, опциональный `animatic`, `render`.
 Файлы команд создаются только вместе с реализацией соответствующего скила.
 
 Текущие источники V2: [команды OpenCode](https://opencode.ai/v2/docs/commands),
