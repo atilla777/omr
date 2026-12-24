@@ -125,6 +125,64 @@ class TestOmr2DLayersKit(unittest.TestCase):
         self.assertEqual(dof[110, 64, 0], 255)  # bottom stays sharp
         self.assertLess(dof[20, 64, 0], 245)   # top blurred
 
+    def test_parallax_25d_depth_speeds_haze_and_rack_focus(self):
+        # Overscan opaque background (160x100 for 128x72 output) + distinct mid & fg dots
+        bg = Image.new("RGBA", (160, 100), (80, 110, 70, 255))
+        ImageDraw.Draw(bg).rectangle([76, 46, 84, 54], fill=(220, 200, 140, 255))
+
+        mid = Image.new("RGBA", (128, 72), (0, 0, 0, 0))
+        ImageDraw.Draw(mid).rectangle([60, 32, 68, 40], fill=(200, 60, 50, 255))
+
+        fg = Image.new("RGBA", (128, 72), (0, 0, 0, 0))
+        ImageDraw.Draw(fg).rectangle([60, 14, 68, 22], fill=(40, 90, 210, 255))
+
+        layers = [
+            kit.ParallaxLayer(bg, depth=0.5, haze_alpha=0.25, haze_rgb=(240, 240, 240)),
+            kit.ParallaxLayer(mid, depth=1.0),
+            kit.ParallaxLayer(fg, depth=1.5),
+        ]
+
+        # Pan right by +10px -> fg shifts left by -15px, mid by -10px, bg by -5px!
+        comp = np.array(
+            kit.composite_parallax_25d(
+                layers,
+                out_size=(128, 72),
+                cam_pan_x=10.0,
+                cam_zoom=1.0,
+                focus_depth=1.0,
+                dof_strength=2.4,
+            )
+        )
+        # Overscan background keeps full opacity across entire frame
+        self.assertEqual(int(comp[..., 3].min()), 255)
+        # Atmospheric haze lightened far bg green/blue toward 240
+        self.assertGreater(int(comp[65, 5, 0]), 110)
+
+        # Measure horizontal centroids of red mid dot (y=36) and blue fg dot (y=18)
+        mid_xs = np.where((comp[36, :, 0] > 170) & (comp[36, :, 2] < 90))[0]
+        fg_xs = np.where((comp[18, :, 2] > 130) & (comp[18, :, 0] < 130))[0]
+        self.assertGreater(len(mid_xs), 0)
+        self.assertGreater(len(fg_xs), 0)
+        mid_cx = float(np.mean(mid_xs))
+        fg_cx = float(np.mean(fg_xs))
+        # Center started at x=64; mid moved ~ -10px (-> ~54), fg moved ~ -15px (-> ~49)
+        self.assertAlmostEqual(mid_cx, 54.0, delta=1.5)
+        self.assertAlmostEqual(fg_cx, 49.0, delta=1.8)
+        self.assertLess(fg_cx, mid_cx - 3.0)
+
+        # Rack-focus check: mid (depth=1.0 == focus_depth) keeps crisp left edge (x=mid_cx-6 is clean bg),
+        # bg yellow dot shifted only -5px to x~59 (so x=mid_cx+6 hits the shifted bg dot!),
+        # and fg (|1.5-1.0|*2.4 = 1.2px blur) produces soft optical bokeh extending outside its original 9px edge!
+        self.assertEqual(int(comp[36, int(round(mid_cx)), 0]), 200)
+        self.assertLess(int(comp[36, int(round(mid_cx)) - 6, 0]), 135)
+        self.assertGreater(int(comp[36, 59, 0]), 190)  # far bg dot at x=64-5=59!
+        self.assertGreater(int(comp[18, int(round(fg_cx)) + 5, 2]), 130)
+
+        # Subpixel 0.5px pan produces a smooth non-zero difference vs 0.0px
+        c0 = np.array(kit.composite_parallax_25d([kit.ParallaxLayer(fg, depth=1.2)], (128, 72), cam_pan_x=0.0))
+        c_sub = np.array(kit.composite_parallax_25d([kit.ParallaxLayer(fg, depth=1.2)], (128, 72), cam_pan_x=0.5))
+        self.assertFalse(np.array_equal(c0, c_sub))
+
     def test_contact_sheet_and_faststart_mp4_roundtrip(self):
         if not all(shutil.which(x) for x in ("ffmpeg", "ffprobe")):
             self.skipTest("ffmpeg/ffprobe not installed")

@@ -8,6 +8,7 @@ Zero hardcoded paths; pure functions and stateful seeded engines.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -390,6 +391,96 @@ def apply_vertical_dof(
     b = np.array(blurred.convert("RGBA"), dtype=np.float32)
     out = a * (1.0 - mask[..., None]) + b * mask[..., None]
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA")
+
+
+@dataclass(frozen=True)
+class ParallaxLayer:
+    """One depth plane for true subpixel 2.5D multi-plane camera compositing.
+
+    `depth`:
+      - `< 1.0` for far planes (e.g. `0.35` sky, `0.75` distant forest/horizon)
+      - `1.0` for the main hero / ground action plane
+      - `> 1.0` for closer foreground planes (e.g. `1.25` overhanging tree, `1.55` lens grass)
+    """
+
+    image: Image.Image
+    depth: float = 1.0
+    zoom_strength: float | None = None
+    blur_radius: float = 0.0
+    haze_alpha: float = 0.0
+    haze_rgb: tuple[int, int, int] = (232, 236, 232)
+
+
+def _blur_rgba_premul(img: Image.Image, radius: float) -> Image.Image:
+    """Halo-free Gaussian blur for RGBA layers using premultiplied alpha."""
+    if radius <= 0.05:
+        return img
+    arr = np.array(img.convert("RGBA"), dtype=np.float32)
+    al = arr[..., 3:4] / 255.0
+    pm_rgb = arr[..., :3] * al
+    out_pm = np.empty_like(pm_rgb)
+    for ch in range(3):
+        out_pm[..., ch] = gaussian_filter(pm_rgb[..., ch], sigma=radius, mode="nearest")
+    out_al = gaussian_filter(al[..., 0], sigma=radius, mode="nearest")[..., None]
+    out_rgb = np.where(out_al > 1e-4, out_pm / np.maximum(out_al, 1e-4), 0.0)
+    out = np.concatenate([out_rgb, out_al * 255.0], axis=-1)
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA")
+
+
+def composite_parallax_25d(
+    layers: Sequence[ParallaxLayer],
+    out_size: tuple[int, int],
+    cam_pan_x: float = 0.0,
+    cam_pan_y: float = 0.0,
+    cam_zoom: float = 1.0,
+    focus_depth: float | None = None,
+    dof_strength: float = 0.0,
+    bg_rgba: tuple[int, int, int, int] = (243, 239, 228, 255),
+) -> Image.Image:
+    """Composite ordered back-to-front depth planes with subpixel 2.5D Z-parallax,
+    differential dolly-zoom, atmospheric haze, and optional rack-focus bokeh.
+
+    - Uses floating-point bicubic affine transforms (eliminates integer-pixel jitter).
+    - Overscan background layers (e.g. 1.12x-1.20x `out_size`) or `cam_zoom >= 1.08`
+      prevent exposing empty margins during horizontal/vertical camera pans.
+    """
+    out_w, out_h = out_size
+    canvas = Image.new("RGBA", (out_w, out_h), bg_rgba)
+
+    for layer in layers:
+        src = layer.image.convert("RGBA")
+        if layer.haze_alpha > 0.005:
+            arr = np.array(src, dtype=np.float32)
+            ha = max(0.0, min(1.0, float(layer.haze_alpha)))
+            haze = np.array(layer.haze_rgb, dtype=np.float32)[None, None, :]
+            arr[..., :3] = arr[..., :3] * (1.0 - ha) + haze * ha
+            src = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+
+        eff_blur = max(0.0, float(layer.blur_radius))
+        if focus_depth is not None and dof_strength > 0.0:
+            eff_blur += abs(float(layer.depth) - float(focus_depth)) * float(dof_strength)
+        if eff_blur > 0.05:
+            src = _blur_rgba_premul(src, eff_blur)
+
+        z_mul = float(layer.depth if layer.zoom_strength is None else layer.zoom_strength)
+        z_eff = max(0.25, 1.0 + (float(cam_zoom) - 1.0) * z_mul)
+        shift_x = -float(cam_pan_x) * float(layer.depth)
+        shift_y = -float(cam_pan_y) * float(layer.depth)
+
+        lw, lh = src.size
+        inv_z = 1.0 / z_eff
+        c_x = lw * 0.5 - (out_w * 0.5 + shift_x) * inv_z
+        c_y = lh * 0.5 - (out_h * 0.5 + shift_y) * inv_z
+
+        transformed = src.transform(
+            (out_w, out_h),
+            Image.Transform.AFFINE,
+            (inv_z, 0.0, c_x, 0.0, inv_z, c_y),
+            resample=Image.Resampling.BICUBIC,
+        )
+        canvas.alpha_composite(transformed, dest=(0, 0))
+
+    return canvas
 
 
 # ---------------------------------------------------------------------------
