@@ -51,7 +51,10 @@ OMR (`omr-dialogue`, `omr-audio`, `omr-series`, `omr-assets`, `omr-three`,
   калибровка `CHAR_CAL`, 4-слойный контракт (текстурный `luma_matte`,
   `directional_smear`, синхронный с шагом `posterize_time`, **многослойный
   субпиксельный 2.5D Z-параллакс + rack-focus DOF + атмосферная дымка** через
-  `composite_parallax_25d`, бесшовный `mode='wrap'` ветер в кронах с жёсткой
+  `composite_parallax_25d`, **динамический 2D-свет, самозатенение (2.5D SDF-нормали
+  + self-cast raymarch + rim-light + тени от объектов на персонажа) и поворотные
+  силуэтные тени** через `relight_sprite_2d` / `project_caster_shadow_on_sprite` /
+  `render_silhouette_cast_shadow`, бесшовный `mode='wrap'` ветер в кронах с жёсткой
   «бронёй» на стволах и архитектуре, асимметричные растения, глубокий низкий
   ракурс + оптический DOF, статичная бумага + локальный `line_boil` только на
   персонажах) и быстрый 6-кадровый превью-гейт перед полным рендером.

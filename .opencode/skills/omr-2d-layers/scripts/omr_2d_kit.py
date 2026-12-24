@@ -16,9 +16,11 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 try:
+    from scipy.ndimage import distance_transform_edt as _scipy_edt
     from scipy.ndimage import gaussian_filter as _scipy_gaussian_filter
     from scipy.ndimage import map_coordinates as _scipy_map_coordinates
 except ImportError:
+    _scipy_edt = None
     _scipy_gaussian_filter = None
     _scipy_map_coordinates = None
 
@@ -53,25 +55,76 @@ def gaussian_filter(arr: np.ndarray, sigma: float | tuple[float, ...], mode: str
     return out
 
 
-def map_coordinates(arr: np.ndarray, coords: Sequence[np.ndarray], order: int = 1, mode: str = "nearest") -> np.ndarray:
+def map_coordinates(
+    arr: np.ndarray,
+    coords: Sequence[np.ndarray],
+    order: int = 1,
+    mode: str = "nearest",
+    cval: float = 0.0,
+) -> np.ndarray:
     """2D bilinear remap using scipy when available, with pure-NumPy fallback."""
     if _scipy_map_coordinates is not None:
-        return _scipy_map_coordinates(arr, coords, order=order, mode=mode)
+        return _scipy_map_coordinates(arr, coords, order=order, mode=mode, cval=cval)
     h, w = arr.shape[:2]
-    sy = np.clip(coords[0], 0.0, float(h - 1))
-    sx = np.clip(coords[1], 0.0, float(w - 1))
+    ry = np.asarray(coords[0], dtype=np.float32)
+    rx = np.asarray(coords[1], dtype=np.float32)
+    sy = np.clip(ry, 0.0, float(h - 1))
+    sx = np.clip(rx, 0.0, float(w - 1))
     y0 = np.floor(sy).astype(np.int32)
     x0 = np.floor(sx).astype(np.int32)
     y1 = np.minimum(y0 + 1, h - 1)
     x1 = np.minimum(x0 + 1, w - 1)
     wy = (sy - y0).astype(np.float32)
     wx = (sx - x0).astype(np.float32)
-    return (
+    res = (
         arr[y0, x0] * (1.0 - wy) * (1.0 - wx)
         + arr[y0, x1] * (1.0 - wy) * wx
         + arr[y1, x0] * wy * (1.0 - wx)
         + arr[y1, x1] * wy * wx
     )
+    if mode == "constant":
+        oob = (ry < 0.0) | (ry > float(h - 1)) | (rx < 0.0) | (rx > float(w - 1))
+        res = np.where(oob, np.float32(cval), res)
+    return res
+
+
+def distance_transform_edt(binary: np.ndarray) -> np.ndarray:
+    """Euclidean distance transform using scipy when available, with vectorized Jump-Flooding NumPy fallback."""
+    mask = np.asarray(binary, dtype=bool)
+    if _scipy_edt is not None:
+        return _scipy_edt(mask).astype(np.float32)
+    h, w = mask.shape
+    if not mask.any():
+        return np.zeros((h, w), dtype=np.float32)
+    if mask.all():
+        return np.full((h, w), float(max(h, w)), dtype=np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    inf = np.float32(-1e5)
+    seed_y = np.where(~mask, yy, inf)
+    seed_x = np.where(~mask, xx, inf)
+    best_d2 = np.where(~mask, np.float32(0.0), np.float32(1e12))
+
+    max_dim = max(h, w)
+    step = 1
+    while step * 2 < max_dim:
+        step *= 2
+    while step >= 1:
+        for dy in (-step, 0, step):
+            for dx in (-step, 0, step):
+                if dy == 0 and dx == 0:
+                    continue
+                ny = np.clip(yy.astype(np.int32) + dy, 0, h - 1)
+                nx = np.clip(xx.astype(np.int32) + dx, 0, w - 1)
+                cy = seed_y[ny, nx]
+                cx = seed_x[ny, nx]
+                valid = cy > -1e4
+                d2 = np.where(valid, (yy - cy) ** 2 + (xx - cx) ** 2, np.float32(1e12))
+                better = d2 < best_d2
+                best_d2 = np.where(better, d2, best_d2)
+                seed_y = np.where(better, cy, seed_y)
+                seed_x = np.where(better, cx, seed_x)
+        step //= 2
+    return np.sqrt(np.maximum(best_d2, 0.0)).astype(np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -534,6 +587,312 @@ class StaticPaperGrain:
 
     def apply(self, rgb_arr: np.ndarray) -> np.ndarray:
         return np.clip(rgb_arr.astype(np.float32) + self.delta, 0.0, 255.0).astype(np.uint8)
+
+
+# ---------------------------------------------------------------------------
+# 6.5. Dynamic 2D Self-Shadowing, Rim Light & Pivoting/Cross-Object Cast Shadows
+# ---------------------------------------------------------------------------
+
+def _smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - edge0) / (edge1 - edge0 + 1e-8), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+@dataclass(frozen=True)
+class RelightableSprite:
+    """Precomputed 2.5D volumetric SDF height field, smooth normals, and ink guard for 2D relighting.
+
+    Best used on flat-lit / diffuse matte sprites (cel-shaded, gouache, storybook) without
+    conflicting baked directional shadows.
+    """
+
+    rgb: np.ndarray
+    alpha: np.ndarray
+    height: np.ndarray
+    nx: np.ndarray
+    ny: np.ndarray
+    nz: np.ndarray
+    ink_guard: np.ndarray
+    anchor_x: float
+    anchor_y: float
+
+
+def prepare_relightable_sprite(
+    img: Image.Image,
+    pad: int = 24,
+    anchor_ratio: tuple[float, float] = (0.5, 1.0),
+    normal_strength: float = 17.5,
+    broad_sigma: float = 9.5,
+    fine_sigma: float = 3.0,
+) -> RelightableSprite:
+    """Build a padded `RelightableSprite` with smooth dual-scale spherical-dome SDF normals."""
+    src = img.convert("RGBA")
+    nw, nh = src.size
+    canvas = Image.new("RGBA", (nw + 2 * pad, nh + 2 * pad), (0, 0, 0, 0))
+    canvas.paste(src, (pad, pad))
+    rgba = np.asarray(canvas, dtype=np.float32) / 255.0
+    rgb = rgba[..., :3]
+    alpha = rgba[..., 3]
+
+    dist = distance_transform_edt(alpha > 0.35)
+    r_dome = max(float(dist.max()), 1.0) * 0.85
+    t = np.clip(dist / r_dome, 0.0, 1.0)
+    h_dome = np.sqrt(np.clip(2.0 * t - t * t, 0.0, 1.0))
+
+    height = (
+        0.68 * gaussian_filter(h_dome, sigma=broad_sigma)
+        + 0.32 * gaussian_filter(h_dome, sigma=fine_sigma)
+    ) * np.clip(alpha * 1.4, 0.0, 1.0)
+
+    luma = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+    ink_guard = _smoothstep(0.16, 0.34, luma)
+
+    gy, gx = np.gradient(height)
+    nx = -gx * float(normal_strength)
+    ny = -gy * float(normal_strength)
+    nz = np.ones_like(gx, dtype=np.float32)
+    nrm = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-8
+    nx /= nrm
+    ny /= nrm
+    nz /= nrm
+
+    return RelightableSprite(
+        rgb=rgb,
+        alpha=alpha,
+        height=height,
+        nx=nx,
+        ny=ny,
+        nz=nz,
+        ink_guard=ink_guard,
+        anchor_x=pad + nw * float(anchor_ratio[0]),
+        anchor_y=pad + nh * float(anchor_ratio[1]) - 2.0,
+    )
+
+
+def compute_self_cast_occlusion(
+    height: np.ndarray,
+    alpha: np.ndarray,
+    dir_x: float,
+    dir_y: float,
+    dir_z: float,
+    step_pixels: Sequence[float] = (4.0, 8.0, 12.0, 16.0, 21.0, 26.0, 31.0, 37.0),
+    strength: float = 0.72,
+) -> np.ndarray:
+    """Vectorized 2D height-field raymarch inside a sprite silhouette for soft self-cast shadows."""
+    hh, ww = height.shape
+    ys, xs = np.mgrid[0:hh, 0:ww].astype(np.float32)
+    d2 = math.hypot(dir_x, dir_y)
+    if d2 < 1e-4 or strength <= 0.01:
+        return np.ones_like(height, dtype=np.float32)
+    ux, uy = dir_x / d2, dir_y / d2
+    z_slope = max(0.010, (dir_z / (d2 + 0.35)) * 0.042)
+    max_step = max(float(max(step_pixels)), 1.0)
+    max_occ = np.zeros_like(height, dtype=np.float32)
+    for step_px in step_pixels:
+        s = float(step_px)
+        sx = np.clip(xs + ux * s, 0.0, float(ww - 1))
+        sy = np.clip(ys + uy * s, 0.0, float(hh - 1))
+        h_s = map_coordinates(height, [sy, sx], order=1, mode="nearest")
+        occ = np.clip(((h_s - height) - z_slope * s) * 4.2, 0.0, 1.0)
+        max_occ = np.maximum(max_occ, occ * (1.0 - 0.35 * (s / max_step)))
+    soft_occ = gaussian_filter(max_occ, sigma=2.4)
+    return 1.0 - np.clip(soft_occ * float(strength), 0.0, float(strength)) * (alpha > 0.1)
+
+
+def project_caster_shadow_on_sprite(
+    target_sprite: RelightableSprite,
+    target_world_x: float,
+    target_world_y: float,
+    target_ground_y: float,
+    caster: RelightableSprite,
+    caster_x: float,
+    caster_ground_y: float,
+    light_x: float,
+    light_y: float,
+    light_base_y: float,
+    ratio_x_scale: float = 1.12,
+    height_tilt: float = 0.62,
+    penumbra_sigma: float = 3.2,
+) -> np.ndarray:
+    """Project an occluding prop's silhouette shadow onto a target sprite along rays from a point light.
+
+    Returns a `[0, 1]` occlusion mask matching `target_sprite.alpha.shape` (`1.0` = fully in caster shadow).
+    """
+    hh, ww = target_sprite.alpha.shape
+    py, px = np.mgrid[0:hh, 0:ww].astype(np.float32)
+    target_wx = (target_world_x - target_sprite.anchor_x) + px
+    target_wy = (target_world_y - target_sprite.anchor_y) + py
+
+    denom = max(10.0, float(target_ground_y - light_base_y))
+    ratio = float(np.clip((caster_ground_y - light_base_y) / denom, 0.15, 0.92))
+    caster_wx = light_x + (target_wx - light_x) * (ratio * float(ratio_x_scale))
+    h_target = target_ground_y - target_wy
+    light_h = light_base_y - light_y
+    h_at_caster = (light_h * (1.0 - ratio) + h_target * ratio) * float(height_tilt)
+    caster_wy = caster_ground_y - h_at_caster
+
+    sx = caster_wx - (caster_x - caster.anchor_x)
+    sy = caster_wy - (caster_ground_y - caster.anchor_y)
+    occ = map_coordinates(caster.alpha, [sy, sx], order=1, mode="constant", cval=0.0)
+    if penumbra_sigma > 0.05:
+        occ = gaussian_filter(occ, sigma=float(penumbra_sigma))
+    return np.clip(occ, 0.0, 1.0)
+
+
+def relight_sprite_2d(
+    sprite: RelightableSprite,
+    world_x: float,
+    world_y: float,
+    light_x: float,
+    light_y: float,
+    light_z: float = 108.0,
+    light_radius: float = 435.0,
+    shadow_tint: tuple[float, float, float] = (0.30, 0.39, 0.59),
+    key_tint: tuple[float, float, float] = (1.35, 0.99, 0.61),
+    rim_tint: tuple[float, float, float] = (1.05, 0.78, 0.38),
+    sss_tint: tuple[float, float, float] = (0.28, 0.10, 0.02),
+    rim_strength: float = 0.88,
+    rim_width_px: float = 5.2,
+    flicker: float = 1.0,
+    env_shadow: float = 1.0,
+    external_shadow_mask: np.ndarray | None = None,
+    external_shadow_strength: float = 0.88,
+    secondary_rim_dir: tuple[float, float] | None = None,
+    secondary_rim_tint: tuple[float, float, float] = (0.38, 0.56, 0.78),
+    secondary_rim_strength: float = 0.34,
+    enable_self_cast: bool = True,
+) -> Image.Image:
+    """Apply painterly 2D self-shadowing, self-cast raymarch, warm/cool grading, and rim light.
+
+    Protects dark ink outlines via `sprite.ink_guard` and supports cross-object shadow masks
+    (`external_shadow_mask`) that genuinely block both key light and rim light.
+    """
+    hh, ww = sprite.alpha.shape
+    tl_x = world_x - sprite.anchor_x
+    tl_y = world_y - sprite.anchor_y
+    py, px = np.mgrid[0:hh, 0:ww].astype(np.float32)
+    wx = tl_x + px
+    wy = tl_y + py
+
+    dx = light_x - wx
+    dy = light_y - wy
+    dz = np.full_like(dx, float(light_z))
+    dist = np.sqrt(dx * dx + dy * dy + dz * dz) + 1e-6
+    lx, ly, lz = dx / dist, dy / dist, dz / dist
+
+    cdx = light_x - world_x
+    cdy = light_y - (world_y - hh * 0.35)
+    cdz = float(light_z)
+    cdist = math.sqrt(cdx * cdx + cdy * cdy + cdz * cdz) + 1e-6
+    clx, cly, clz = cdx / cdist, cdy / cdist, cdz / cdist
+
+    ndotl = sprite.nx * lx + sprite.ny * ly + sprite.nz * lz
+    self_cast = (
+        compute_self_cast_occlusion(sprite.height, sprite.alpha, clx, cly, clz)
+        if enable_self_cast
+        else np.ones_like(sprite.alpha, dtype=np.float32)
+    )
+    lit_form = _smoothstep(-0.14, 0.54, ndotl)
+    lit_total = lit_form * self_cast
+
+    ext_block: np.ndarray | float = 1.0
+    if external_shadow_mask is not None:
+        ext_block = 1.0 - float(external_shadow_strength) * np.clip(external_shadow_mask, 0.0, 1.0)
+
+    falloff = (1.0 / (1.0 + (dist / max(1.0, float(light_radius))) ** 1.85)) * float(flicker) * float(env_shadow)
+    falloff = np.clip(falloff * 1.18, 0.0, 1.15) * ext_block
+
+    amb_scale = 0.78 + 0.22 * float(env_shadow)
+    sh_c = np.array(shadow_tint, dtype=np.float32) * amb_scale
+    key_c = np.array(key_tint, dtype=np.float32)
+    sky_fill = 0.86 + 0.14 * np.clip(-sprite.ny, -1.0, 1.0)
+
+    light_rgb = (
+        sh_c[None, None, :] * sky_fill[..., None]
+        + (key_c - sh_c * 0.45)[None, None, :] * (lit_total * falloff)[..., None]
+    )
+    out = sprite.rgb * light_rgb
+
+    # Painterly warm terminator subsurface scatter band
+    term_band = 4.0 * lit_form * (1.0 - lit_form) * self_cast * falloff * sprite.ink_guard
+    out = out + np.array(sss_tint, dtype=np.float32)[None, None, :] * term_band[..., None]
+
+    # Directional rim light facing the primary light source
+    if rim_strength > 0.01:
+        d2 = math.hypot(clx, cly) + 1e-6
+        sy_r = np.clip(py + (cly / d2) * float(rim_width_px), 0.0, float(hh - 1))
+        sx_r = np.clip(px + (clx / d2) * float(rim_width_px), 0.0, float(ww - 1))
+        a_sh = map_coordinates(sprite.alpha, [sy_r, sx_r], order=1, mode="constant", cval=0.0)
+        rim_edge = gaussian_filter(np.clip(sprite.alpha - a_sh, 0.0, 1.0), sigma=0.9)
+        rim_mask = rim_edge * _smoothstep(-0.08, 0.35, ndotl) * np.clip(falloff * 1.25, 0.0, 1.1) * sprite.ink_guard
+        out = out + np.array(rim_tint, dtype=np.float32)[None, None, :] * (rim_mask * float(rim_strength))[..., None]
+
+    # Optional faint secondary ambient rim (e.g., moonlight in shadowed areas)
+    if secondary_rim_dir is not None and secondary_rim_strength > 0.01:
+        sdx, sdy = float(secondary_rim_dir[0]), float(secondary_rim_dir[1])
+        sn = math.hypot(sdx, sdy) + 1e-6
+        m_sy = np.clip(py + (sdy / sn) * 3.2, 0.0, float(hh - 1))
+        m_sx = np.clip(px + (sdx / sn) * 3.2, 0.0, float(ww - 1))
+        a_m = map_coordinates(sprite.alpha, [m_sy, m_sx], order=1, mode="constant", cval=0.0)
+        m_edge = np.clip(sprite.alpha - a_m, 0.0, 1.0) * (1.0 - np.clip(lit_total * falloff, 0.0, 1.0)) * sprite.ink_guard
+        out = out + np.array(secondary_rim_tint, dtype=np.float32)[None, None, :] * (m_edge * float(secondary_rim_strength))[..., None]
+
+    rgba = np.concatenate([np.clip(out, 0.0, 1.0) * 255.0, np.clip(sprite.alpha, 0.0, 1.0)[..., None] * 255.0], axis=-1)
+    return Image.fromarray(np.clip(rgba, 0, 255).astype(np.uint8), "RGBA")
+
+
+def render_silhouette_cast_shadow(
+    canvas: Image.Image,
+    sprite: RelightableSprite,
+    world_x: float,
+    world_y: float,
+    light_x: float,
+    flicker: float = 1.0,
+    shear_scale: float = 165.0,
+    scale_y_base: float = 0.34,
+    opacity: float = 0.78,
+    shadow_rgb: tuple[float, float, float] = (0.11, 0.15, 0.27),
+    contact_rx: float = 88.0,
+    contact_opacity: float = 0.48,
+) -> Image.Image:
+    """Multiply a pivoting directional silhouette shadow + contact AO onto `canvas` away from `light_x`."""
+    arr = np.asarray(canvas.convert("RGBA"), dtype=np.float32) / 255.0
+    ch, cw = arr.shape[:2]
+    hh, ww = sprite.alpha.shape
+    ax, ay = sprite.anchor_x, sprite.anchor_y
+
+    dx = world_x - light_x
+    shear_x = float(np.clip(dx / max(1.0, float(shear_scale)), -2.55, 2.55))
+    scale_y = float(scale_y_base) + 0.06 * min(abs(dx) / 420.0, 1.0)
+    dir_strength = (1.0 / (1.0 + (abs(dx) / 540.0) ** 1.9)) * float(flicker)
+
+    y_min = max(0, int(world_y - 14))
+    y_max = min(ch, int(world_y + ay * scale_y + 28))
+    max_shift = abs(ay * shear_x * 0.78) + ww * 0.72 + 28
+    x_min = max(0, int(world_x - max_shift))
+    x_max = min(cw, int(world_x + max_shift))
+    if y_max <= y_min or x_max <= x_min:
+        return canvas.convert("RGBA")
+
+    cy, cx = np.mgrid[y_min:y_max, x_min:x_max].astype(np.float32)
+    h_above = (cy - world_y) / scale_y
+    sy = ay - h_above
+    sx = ax + (cx - world_x) - h_above * shear_x * 0.78
+
+    sil = map_coordinates(sprite.alpha, [sy, sx], order=1, mode="constant", cval=0.0)
+    sil_sharp = gaussian_filter(sil, sigma=1.4)
+    sil_soft = gaussian_filter(sil, sigma=5.2)
+    dist_fade = np.clip(h_above / 185.0, 0.0, 1.0)
+    sil_prog = (sil_sharp * (1.0 - dist_fade) + sil_soft * dist_fade) * (1.0 - 0.36 * dist_fade)
+
+    contact = np.exp(-(((cx - world_x) / max(1.0, float(contact_rx))) ** 2 + ((cy - (world_y + 2.0)) / 9.5) ** 2)) * float(contact_opacity)
+    total_shadow = np.clip(contact + sil_prog * float(opacity) * dir_strength, 0.0, 0.86)
+
+    plane_a = arr[y_min:y_max, x_min:x_max, 3:4]
+    sh_c = np.array(shadow_rgb, dtype=np.float32)
+    lit_factor = 1.0 - (total_shadow[..., None] * plane_a) * (1.0 - sh_c[None, None, :])
+    arr[y_min:y_max, x_min:x_max, :3] *= lit_factor
+    return Image.fromarray(np.clip(arr * 255.0, 0, 255).astype(np.uint8), "RGBA")
 
 
 # ---------------------------------------------------------------------------

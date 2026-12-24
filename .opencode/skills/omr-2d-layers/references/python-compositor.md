@@ -12,11 +12,15 @@
 - Готовый проверенный набор примитивов лежит прямо в скиле:
   [scripts/omr_2d_kit.py](../scripts/omr_2d_kit.py) — включая многослойную
   2.5D-камеру `ParallaxLayer` / `composite_parallax_25d` (субпиксельный
-  Z-параллакс, дифференциальный зум, атмосферная дымка и rack-focus DOF).
+  Z-параллакс, дифференциальный зум, атмосферная дымка и rack-focus DOF) и
+  движок динамического 2D-освещения/самозатенения (`prepare_relightable_sprite`,
+  `relight_sprite_2d`, `project_caster_shadow_on_sprite`,
+  `render_silhouette_cast_shadow`).
   Подключай его в скрипт проекта (копией в `src/python2d/` или через `sys.path`
   при локальном запуске) вместо того, чтобы каждый раз писать математику кеинга,
-  ветра, параллакса и `luma_matte` с нуля. Модуль работает и с `SciPy`, и с
-  чистым `Pillow + NumPy` (встроенный fallback без обязательного `scipy`).
+  ветра, параллакса, теней и `luma_matte` с нуля. Модуль работает и с `SciPy`, и
+  с чистым `Pillow + NumPy` (встроенные fallback-и для `gaussian_filter`,
+  `map_coordinates` и точного Евклидова `distance_transform_edt` без `scipy`).
 
 ## 2. Обязательный быстрый превью-гейт (2–3 секунды)
 

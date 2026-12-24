@@ -183,6 +183,64 @@ class TestOmr2DLayersKit(unittest.TestCase):
         c_sub = np.array(kit.composite_parallax_25d([kit.ParallaxLayer(fg, depth=1.2)], (128, 72), cam_pan_x=0.5))
         self.assertFalse(np.array_equal(c0, c_sub))
 
+    def test_relight_2d_self_shadowing_pivoting_and_cross_object_shadow(self):
+        # Flat-lit matte orange disk with dark ink outline
+        disk = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        d = ImageDraw.Draw(disk)
+        d.ellipse([6, 6, 58, 58], fill=(215, 110, 58, 255), outline=(45, 35, 30, 255), width=3)
+        sp = kit.prepare_relightable_sprite(disk, pad=16, normal_strength=16.0)
+
+        # Verify smooth outward-facing 2.5D SDF normals (left edge nx < 0, right edge nx > 0)
+        cy = sp.alpha.shape[0] // 2
+        self.assertLess(float(sp.nx[cy, 26]), -0.15)
+        self.assertGreater(float(sp.nx[cy, sp.alpha.shape[1] - 26]), 0.15)
+
+        # Light on the RIGHT -> right half of sprite brighter & warmer than left half
+        lit_right = np.array(kit.relight_sprite_2d(sp, world_x=200.0, world_y=300.0, light_x=380.0, light_y=180.0))
+        left_r = float(lit_right[cy - 6 : cy + 6, 26:40, 0].mean())
+        right_r = float(lit_right[cy - 6 : cy + 6, -40:-26, 0].mean())
+        self.assertGreater(right_r, left_r + 25.0)
+
+        # Light flips to the LEFT -> left half now brighter than right half (180° flip!)
+        lit_left = np.array(kit.relight_sprite_2d(sp, world_x=500.0, world_y=300.0, light_x=320.0, light_y=180.0))
+        left_r2 = float(lit_left[cy - 6 : cy + 6, 26:40, 0].mean())
+        right_r2 = float(lit_left[cy - 6 : cy + 6, -40:-26, 0].mean())
+        self.assertGreater(left_r2, right_r2 + 25.0)
+
+        # Cross-object shadow projection from a vertical post standing between light and target
+        post_img = Image.new("RGBA", (36, 90), (0, 0, 0, 0))
+        ImageDraw.Draw(post_img).rectangle([10, 4, 26, 88], fill=(120, 95, 70, 255))
+        post = kit.prepare_relightable_sprite(post_img, pad=10)
+        occ = kit.project_caster_shadow_on_sprite(
+            target_sprite=sp,
+            target_world_x=220.0,
+            target_world_y=320.0,
+            target_ground_y=320.0,
+            caster=post,
+            caster_x=310.0,
+            caster_ground_y=270.0,
+            light_x=400.0,
+            light_y=120.0,
+            light_base_y=220.0,
+        )
+        self.assertGreater(float(occ.max()), 0.5)
+        lit_blocked = np.array(
+            kit.relight_sprite_2d(sp, world_x=220.0, world_y=320.0, light_x=400.0, light_y=120.0, external_shadow_mask=occ)
+        )
+        lit_open = np.array(
+            kit.relight_sprite_2d(sp, world_x=220.0, world_y=320.0, light_x=400.0, light_y=120.0)
+        )
+        self.assertLess(float(lit_blocked[..., 0].mean()), float(lit_open[..., 0].mean()) - 3.0)
+
+        # Pivoting silhouette cast shadow leans LEFT when world_x < light_x and RIGHT when world_x > light_x
+        ground = Image.new("RGBA", (320, 200), (180, 180, 180, 255))
+        sh_left = np.array(kit.render_silhouette_cast_shadow(ground, sp, world_x=120.0, world_y=130.0, light_x=240.0))
+        sh_right = np.array(kit.render_silhouette_cast_shadow(ground, sp, world_x=200.0, world_y=130.0, light_x=80.0))
+        # Left-leaning shadow darkens x < 120 more than x > 120 below paws
+        self.assertLess(float(sh_left[140:165, 55:110, 0].mean()), float(sh_left[140:165, 130:185, 0].mean()) - 8.0)
+        # Right-leaning shadow darkens x > 200 more than x < 200 below paws
+        self.assertLess(float(sh_right[140:165, 210:265, 0].mean()), float(sh_right[140:165, 135:190, 0].mean()) - 8.0)
+
     def test_contact_sheet_and_faststart_mp4_roundtrip(self):
         if not all(shutil.which(x) for x in ("ffmpeg", "ffprobe")):
             self.skipTest("ffmpeg/ffprobe not installed")
